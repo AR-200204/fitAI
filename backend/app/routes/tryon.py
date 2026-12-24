@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from typing import Literal
+import logging
 
 from fastapi import APIRouter, File, Form, HTTPException, UploadFile
 from starlette.concurrency import run_in_threadpool
@@ -10,17 +10,24 @@ from starlette.concurrency import run_in_threadpool
 from app.database import record_session
 from app.schemas.tryon import TryOnResponse
 from app.services.virtual_tryon import (
-    GarmentCategory,
-    GarmentPhotoType,
     VirtualTryOnError,
     default_tryon_provider,
 )
 from app.utils.image_validation import validate_and_read_image
 
+logger = logging.getLogger(__name__)
 router = APIRouter(tags=["virtual-tryon"])
 
 VALID_CATEGORIES: set[str] = {"tops", "bottoms", "one-pieces"}
 VALID_PHOTO_TYPES: set[str] = {"model", "flat-lay"}
+
+
+def _safe_record_session(**kwargs: object) -> None:
+    """Persist session metadata best-effort without breaking try-on responses."""
+    try:
+        record_session(**kwargs)  # type: ignore[arg-type]
+    except Exception as exc:
+        logger.warning("Could not record session metadata: %s", type(exc).__name__)
 
 
 @router.post("/api/tryon", response_model=TryOnResponse)
@@ -67,14 +74,14 @@ async def generate_tryon(
             segmentation_free=segmentation_free,
         )
     except VirtualTryOnError as exc:
-        record_session(
+        _safe_record_session(
             category=normalized_category,
             tryon_status="error",
             summary=exc.message,
         )
         raise HTTPException(status_code=exc.status_code, detail=exc.message) from exc
 
-    record_session(
+    _safe_record_session(
         category=normalized_category,
         tryon_status="success",
         summary=f"Generated virtual try-on via {result.space_id}",

@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import logging
 from contextlib import asynccontextmanager
 from collections.abc import AsyncIterator
 
@@ -12,11 +13,24 @@ from app.config import settings
 from app.database import init_db
 from app.routes import fit, health, profile, tryon
 
+logger = logging.getLogger(__name__)
+
 
 @asynccontextmanager
 async def lifespan(_: FastAPI) -> AsyncIterator[None]:
-    """Initialize the local SQLite database on startup."""
-    init_db()
+    """Safely initialize the configured database without blocking app startup.
+
+    If the database is temporarily unavailable (or on a cold serverless boot),
+    the API still starts and ``/api/health`` reports the truthful database status.
+    """
+    status = init_db(raise_on_error=False)
+    if status.get("status") != "ok":
+        logger.warning(
+            "Startup database status=%s mode=%s error=%s",
+            status.get("status"),
+            status.get("storage_mode"),
+            status.get("error"),
+        )
     yield
 
 
